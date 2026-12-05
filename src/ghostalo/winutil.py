@@ -33,7 +33,7 @@ def run(cmd, timeout=25):
 
 def powershell(script, timeout=30):
     return run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
         timeout,
     )
 
