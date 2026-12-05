@@ -1,7 +1,10 @@
 name: Build
 
-# Compila GhostALO per Windows (file .exe) e lo pubblica nelle Releases.
-# Si avvia a mano (Actions -> Build -> Run workflow) o dal workflow "Inizializza progetto".
+# Compila GhostALO per Windows e lo pubblica nelle Releases.
+# Si avvia a mano (Actions -> Build -> Run workflow).
+# Novità rispetto alle build 1-4: cartella (onedir) invece di un unico .exe autoestraente,
+# niente compressione UPX, informazioni di versione dentro il programma e,
+# quando possibile, bootloader di PyInstaller compilato da sorgente (meno firme in comune con altri programmi).
 
 on:
   workflow_dispatch:
@@ -16,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       # Le azioni sono bloccate per commit (SHA) per evitare modifiche a sorpresa.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -24,20 +27,30 @@ jobs:
       - name: Test automatici
         run: python -m unittest discover -s tests -v
 
-      - name: Installa PyInstaller
-        run: python -m pip install pyinstaller
-
-      - name: Compila il programma
-        run: python -m PyInstaller --onefile --windowed --name GhostALO --paths src main.py
-
-      - name: Crea il checksum
+      - name: Installa PyInstaller (bootloader da sorgente, se possibile)
         shell: pwsh
         run: |
-          Copy-Item dist\GhostALO.exe GhostALO.exe
-          $h = (Get-FileHash GhostALO.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  GhostALO.exe" | Out-File -Encoding ascii GhostALO.exe.sha256
-          Get-Content GhostALO.exe.sha256
-          "SHA-256: $h" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          python -m pip install --upgrade pip
+          python -m pip install --no-binary pyinstaller pyinstaller
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Compilazione del bootloader non riuscita: uso la versione standard."
+            python -m pip install pyinstaller
+          }
+          python -m PyInstaller --version
+
+      - name: Compila il programma
+        run: python -m PyInstaller --onedir --windowed --noupx --clean --name GhostALO --version-file packaging/version_info.txt --paths src main.py
+
+      - name: Crea l'archivio e il checksum
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\GhostALO -DestinationPath GhostALO-Windows.zip
+          $h = (Get-FileHash GhostALO-Windows.zip -Algorithm SHA256).Hash.ToLower()
+          "$h  GhostALO-Windows.zip" | Out-File -Encoding ascii GhostALO-Windows.zip.sha256
+          Get-Content GhostALO-Windows.zip.sha256
+          $e = (Get-FileHash dist\GhostALO\GhostALO.exe -Algorithm SHA256).Hash.ToLower()
+          "GhostALO.exe SHA-256: $e" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "Archivio SHA-256: $h" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - name: Pubblica la release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -45,6 +58,9 @@ jobs:
           tag_name: win-build-${{ github.run_number }}
           name: GhostALO per Windows (build ${{ github.run_number }})
           prerelease: true
+          body: |
+            Scompatta lo ZIP in una cartella e avvia GhostALO.exe.
+            Programma non firmato: Windows può mostrare un avviso (SmartScreen). Controlla l'impronta SHA-256 nel file .sha256.
           files: |
-            GhostALO.exe
-            GhostALO.exe.sha256
+            GhostALO-Windows.zip
+            GhostALO-Windows.zip.sha256
