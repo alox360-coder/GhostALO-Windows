@@ -61,7 +61,7 @@ jobs:
           }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc).Source }
-          & $iscc "/DAppVersion=0.4.0" packaging\installer.iss
+          & $iscc "/DAppVersion=0.5.0" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup non riuscito" }
           Copy-Item installer\GhostALO-Setup.exe GhostALO-Setup.exe
           $s = (Get-FileHash GhostALO-Setup.exe -Algorithm SHA256).Hash.ToLower()
