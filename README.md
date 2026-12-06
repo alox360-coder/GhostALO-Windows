@@ -37,3 +37,14 @@ I test girano anche fuori da Windows (con un'interfaccia finta). La compilazione
 - **Rapporto in un file**: salva il risultato del controllo in un .txt scelto da te (non viene inviato da nessuna parte).
 - **Promemoria**: se l'ultimo controllo è di oltre 30 giorni fa, il menu te lo ricorda (solo quando apri il programma).
 - **Anteprima del cestino**: quanto spazio si libera svuotando ora, entro 7 e entro 30 giorni.
+
+## Novità 0.5
+
+- **Pulizia più approfondita**: cache di Discord, Teams, Slack, Spotify, Opera e Vivaldi, cache grafica (DirectX/NVIDIA/AMD), collegamenti rotti. Con i permessi di amministratore (il programma li chiede solo se premi "Riapri come amministratore") anche cache di Windows Update, registri e rapporti di errore di sistema, dump di memoria. Tutto passa dal Cestino di GhostALO. `Windows.old` non viene toccata.
+- **Altri strumenti** (menu principale):
+  - **Programmi installati**: elenco con dimensione dichiarata e data, per decidere cosa disinstallare (la disinstallazione la fa Windows).
+  - **File sensibili**: cerca nei nomi dei file (mai nel contenuto) password, chiavi e codici di recupero lasciati in Download, Desktop e Documenti.
+  - **Cancellazione sicura**: sovrascrive un file prima di eliminarlo. Sugli SSD, con OneDrive/sincronizzazioni e con le copie di ripristino di Windows non è una garanzia: la protezione vera è cifrare il disco.
+  - **Pulizia automatica**: attività pianificata di Windows (solo per il tuo utente) ogni 7, 14 o 30 giorni; fa solo le voci sicure, salta i programmi aperti, tutto ripristinabile. Si disattiva dalla stessa schermata.
+  - **Strumenti privacy rapidi**: cache DNS, appunti, cronologia di Esplora file.
+  - **Cartelle vuote**.
