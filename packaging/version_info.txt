@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(0, 4, 0, 0),
-    prodvers=(0, 4, 0, 0),
+    filevers=(0, 5, 0, 0),
+    prodvers=(0, 5, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'ALO (alox360-coder)'),
          StringStruct('FileDescription', 'GhostALO - controllo privacy per Windows'),
-         StringStruct('FileVersion', '0.4.0.0'),
+         StringStruct('FileVersion', '0.5.0.0'),
          StringStruct('InternalName', 'GhostALO'),
          StringStruct('LegalCopyright', 'GPL-3.0'),
          StringStruct('OriginalFilename', 'GhostALO.exe'),
          StringStruct('ProductName', 'GhostALO'),
-         StringStruct('ProductVersion', '0.4.0.0')])
+         StringStruct('ProductVersion', '0.5.0.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
