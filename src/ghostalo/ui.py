@@ -36,6 +36,10 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("GhostALO")
+        try:
+            root.iconbitmap(winutil.resource_path("ghostalo.ico"))
+        except Exception:
+            pass
         root.configure(bg=BG)
         root.geometry("900x720")
         root.minsize(760, 520)
