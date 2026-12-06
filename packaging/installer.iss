@@ -1,7 +1,7 @@
 ; Installer di GhostALO per Windows (Inno Setup 6).
 ; Installa solo per l'utente corrente: non servono i permessi di amministratore.
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.4.0"
 #endif
 
 [Setup]
