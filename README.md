@@ -7,9 +7,8 @@ Versione "gemella" dell'app Android GhostALO: stessa filosofia, ma è un program
 - **Sicurezza del computer**: antivirus registrato, Windows Defender, firewall, aggiornamenti, UAC, Desktop remoto, Secure Boot, BitLocker, account amministratore.
 - **Controllo privacy**: programmi all'avvio, attività pianificate non Microsoft, programmi di accesso remoto o di monitoraggio, estensioni dei browser con accesso ampio, file hosts modificato, proxy di sistema.
 - **Pulizia**: file temporanei, rapporti di errore, miniature, cache dei browser, elenco dei file recenti, cookie, installer vecchi in Download. Si vede l'elenco, si conferma, e prima di eliminare si ricontrolla che i file non siano cambiati.
-- **File grandi e vecchi**: nella cartella utente, con soglia a scelta. I file vanno nel Cestino di Windows.
-
-Cache e temporanei si eliminano subito (i programmi li ricreano). I file dell'utente vanno sempre nel Cestino.
+- **File grandi e vecchi**: nella cartella utente, con soglia a scelta. I file vanno nel Cestino di GhostALO.
+- **Cestino di GhostALO**: tutto ciò che la pulizia elimina viene spostato in un cestino del programma (nella cartella `%LOCALAPPDATA%\GhostALO\Trash`). Si può ripristinare, eliminare per sempre o svuotare, e si svuota da solo dopo 7, 15, 30 (predefinito), 60 o 90 giorni a scelta. Fino a quel momento lo spazio non si libera. GhostALO non elimina mai in modo definitivo senza il tuo comando o la scadenza.
 
 ## Limiti
 
@@ -30,3 +29,11 @@ python -m PyInstaller --onefile --windowed --name GhostALO --paths src main.py
 ```
 
 I test girano anche fuori da Windows (con un'interfaccia finta). La compilazione avviene in GitHub Actions (`.github/workflows/build.yml`).
+
+## Novità 0.4
+
+- **Cambiamenti dall'ultimo controllo**: il controllo rapido confronta con quello precedente (salvato solo sul tuo PC) e mostra cosa è nuovo, cambiato o sparito.
+- **File duplicati**: trova copie identiche in Download, Documenti, Desktop, Immagini, Video e Musica; ne lasci almeno una, le altre vanno nel Cestino di GhostALO.
+- **Rapporto in un file**: salva il risultato del controllo in un .txt scelto da te (non viene inviato da nessuna parte).
+- **Promemoria**: se l'ultimo controllo è di oltre 30 giorni fa, il menu te lo ricorda (solo quando apri il programma).
+- **Anteprima del cestino**: quanto spazio si libera svuotando ora, entro 7 e entro 30 giorni.
