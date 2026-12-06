@@ -191,3 +191,28 @@ def crash_dir():
 def resource_path(rel):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, rel)
+
+
+def relaunch_as_admin():
+    """Riapre GhostALO con i permessi di amministratore (Windows chiede conferma all'utente). True se la richiesta è partita."""
+    if not IS_WIN:
+        return False
+    try:
+        import ctypes
+        if getattr(sys, "frozen", False):
+            exe, params = sys.executable, ""
+        else:
+            exe = sys.executable
+            params = '"%s"' % os.path.abspath(sys.argv[0])
+        return ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1) > 32
+    except Exception:
+        return False
+
+
+def open_path(target):
+    """Apre una cartella o un'impostazione di Windows. True se riuscito."""
+    try:
+        os.startfile(target)  # type: ignore[attr-defined]
+        return True
+    except Exception:
+        return False

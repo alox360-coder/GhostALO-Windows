@@ -6,7 +6,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from . import VERSION, checks, cleaner, dupes, history, report, trash, winutil
+from . import (VERSION, apps, auto, checks, cleaner, clutter, dupes, history, report, schedule, sensitive,
+               settings, tools, trash, winutil, wipe)
 from .i18n import tr, trf
 
 BG = "#000000"
@@ -170,6 +171,7 @@ class App:
         self.button(tr("[G] File grandi e vecchi\n     trova i file che occupano più spazio"), self.show_big_home)
         self.button(tr("[D] File duplicati\n     copie identiche: ne tieni una, le altre vanno nel cestino"), self.show_dupes_home)
         self.button(tr("[T] Cestino di GhostALO\n     ripristina i file eliminati dalla pulizia"), self.show_trash)
+        self.button(tr("[+] Altri strumenti\n     programmi installati, file sensibili, cancellazione sicura, pulizia automatica"), self.show_tools)
         self.button(tr("[?] Informazioni e limiti"), self.show_about)
 
     # ---------- controllo rapido ----------
@@ -338,8 +340,23 @@ class App:
         self.screen = "cleanHome"
         self.title(tr("PULIZIA"))
         self.label(tr("Cerca file inutili e mostra cosa occupano. Prima di eliminare vedi l'elenco e ti viene chiesta conferma. Quello che elimini non sparisce subito: va nel Cestino di GhostALO, dove resta per qualche giorno e puoi ripristinarlo."), GREY, False, 11, 4)
+        if winutil.is_admin():
+            self.label(tr("[ok] Hai i permessi di amministratore: la scansione include anche le voci di sistema."), GREEN, False, 10, 2)
+        else:
+            self.label(tr("La pulizia approfondita di Windows (aggiornamenti scaricati, registri di sistema, dump di memoria) richiede i permessi di amministratore."), GREY, False, 10, 2)
+            self.button(tr("[>] Riapri come amministratore"), self.ask_admin)
+        if os.path.isdir(os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "Windows.old")):
+            self.label(tr("Esiste la cartella Windows.old (la vecchia versione di Windows, di solito molti GB). GhostALO non la tocca: toglierla in sicurezza spetta alla pulizia di Windows."), ORANGE, False, 10, 4)
+            self.button(tr("[>] Apri Archiviazione di Windows"), lambda: winutil.open_path("ms-settings:storagesense"))
         self.button(tr("[>] Avvia scansione"), self.start_clean_scan)
         self.back()
+
+    def ask_admin(self):
+        if messagebox.askyesno("GhostALO", tr("GhostALO si chiuderà e si riaprirà con i permessi di amministratore: Windows ti chiederà conferma. Continuare?")):
+            if winutil.relaunch_as_admin():
+                self.root.destroy()
+            else:
+                messagebox.showerror("GhostALO", tr("Non è stato possibile riaprire il programma come amministratore."))
 
     def start_clean_scan(self):
         self.reset()
@@ -381,7 +398,7 @@ class App:
                     state[cat.key] = v
                     upd()
                 return ch
-            self.check("%s - %s, %s" % (c.title, items(c.count), fmt(c.bytes)), c.checked, mk(c))
+            self.check("%s%s - %s, %s" % (c.title, tr(" [sistema]") if c.admin else "", items(c.count), fmt(c.bytes)), c.checked, mk(c))
             self.label(c.hint, GREY, False, 10, 0)
             running = cleaner.process_running(c)
             if running:
@@ -431,6 +448,8 @@ class App:
                 self.label(trf("%s file sono cambiati dopo la scansione e non sono stati toccati.", res.changed), ORANGE)
             if res.failed:
                 self.label(trf("%s file non è stato possibile eliminarli (in uso o protetti).", res.failed), ORANGE)
+            if not (res.freed or res.trashed or res.recycled or res.changed or res.failed):
+                self.label(tr("Non c'era niente da eliminare."), GREY, False, 11, 4)
         self.button(tr("[>] Nuova scansione"), self.start_clean_scan)
         self.back()
 
@@ -607,6 +626,301 @@ class App:
         self.button(tr("[>] Ripeti scansione"), self.start_dupes_scan)
         self.back()
 
+    # ---------- altri strumenti ----------
+
+    def show_tools(self):
+        self.reset()
+        self.screen = "tools"
+        self.title(tr("ALTRI_STRUMENTI"))
+        self.button(tr("[A] Programmi installati\n     elenco con dimensione e data, per decidere cosa disinstallare"), self.show_apps)
+        self.button(tr("[K] File sensibili\n     cerca password e chiavi lasciate in Download, Desktop e Documenti"), self.show_sensitive_home)
+        self.button(tr("[X] Cancellazione sicura\n     sovrascrive un file prima di eliminarlo"), self.show_wipe_home)
+        self.button(tr("[E] Pulizia automatica\n     ogni tot giorni, solo voci sicure, tutto ripristinabile"), self.show_auto)
+        self.button(tr("[R] Strumenti privacy rapidi\n     cache DNS, appunti, cronologia di Esplora file"), self.show_privacy_tools)
+        self.button(tr("[O] Cartelle vuote\n     trova e togli le cartelle senza file"), self.show_empty_home)
+        self.back()
+
+    # ---------- programmi installati ----------
+
+    def show_apps(self):
+        self.reset()
+        self.screen = "apps"
+        self.title(tr("PROGRAMMI_INSTALLATI"))
+        self.label(tr("Leggo l'elenco dei programmi…"), GREY)
+        self.run_bg(lambda cancel: apps.installed(), self.render_apps)
+
+    def render_apps(self, lst):
+        self.reset()
+        self.screen = "appsReport"
+        self.title(tr("PROGRAMMI_INSTALLATI"))
+        if isinstance(lst, Exception) or not lst:
+            self.label(tr("Non sono riuscito a leggere l'elenco dei programmi."), RED)
+            self.back()
+            return
+        known = sum(a.size for a in lst)
+        self.label(trf("%s programmi. Spazio dichiarato dai programmi stessi: ", len(lst)) + fmt(known) + ".", ORANGE, True, 12, 4)
+        self.label(tr("Le dimensioni sono quelle che ogni programma dichiara a Windows: possono mancare o essere approssimate. GhostALO non disinstalla niente: per farlo apri la schermata di Windows."), GREY, False, 10, 2)
+        self.button(tr("[>] Apri la disinstallazione di Windows"), lambda: winutil.open_path("ms-settings:appsfeatures"))
+        for a in lst[:80]:
+            size = fmt(a.size) if a.size else tr("dimensione sconosciuta")
+            extra = " - ".join(x for x in (a.publisher, a.version, (tr("installato il ") + a.date) if a.date else "") if x)
+            self.label("%s - %s" % (a.name, size), GREEN, True, 11, 4)
+            if extra:
+                self.label("   " + extra, GREY, False, 9, 0)
+        if len(lst) > 80:
+            self.label(trf("… e altri %s programmi.", len(lst) - 80), GREY, False, 10, 2)
+        self.back()
+
+    # ---------- file sensibili ----------
+
+    def show_sensitive_home(self):
+        self.reset()
+        self.screen = "sensHome"
+        self.title(tr("FILE_SENSIBILI"))
+        self.label(tr("Cerca in Download, Desktop e Documenti file il cui NOME fa pensare a password, chiavi o codici di recupero (per esempio 'password banca.txt' o file .pem, .kdbx, .pfx). Il contenuto dei file non viene mai letto. Sono solo indizi: potrebbero non essere segreti."), GREY, False, 11, 4)
+        self.button(tr("[>] Avvia ricerca"), self.start_sensitive)
+        self.back()
+
+    def start_sensitive(self):
+        self.reset()
+        self.screen = "sensScan"
+        self.title(tr("FILE_SENSIBILI"))
+        self.label(tr("Ricerca in corso…"), GREY)
+        self.button(tr("[x] Annulla"), self.show_sensitive_home)
+        h = cleaner.default_env()["USERPROFILE"]
+        roots = [os.path.join(h, n) for n in ("Downloads", "Desktop", "Documents")]
+        self.run_bg(lambda cancel: sensitive.find(roots, cancel), self.render_sensitive)
+
+    def render_sensitive(self, hits):
+        self.reset()
+        self.screen = "sensReport"
+        self.title(tr("FILE_SENSIBILI"))
+        if isinstance(hits, Exception):
+            self.label(tr("Non sono riuscito a completare la ricerca."), RED)
+            self.button(tr("[>] Riprova"), self.start_sensitive)
+            self.back()
+            return
+        if not hits:
+            self.label(tr("Non ho trovato file con nomi sospetti."), GREEN, True, 14)
+            self.back()
+            return
+        chosen = set()
+        self.label(trf("Trovati %s file da controllare.", len(hits)), ORANGE, True, 12, 4)
+        self.label(tr("Spunta quelli che vuoi eliminare. Se servono, meglio tenerli in un posto cifrato (un gestore di password) e non in una cartella normale."), GREY, False, 10, 2)
+        total = self.label("", ORANGE, True, 11, 6)
+
+        def upd():
+            total.config(text=trf("Selezionati: %s file", len(chosen)))
+
+        for h in hits[:60]:
+            def mk(pp):
+                def ch(v):
+                    (chosen.add if v else chosen.discard)(pp)
+                    upd()
+                return ch
+            when = time.strftime("%Y-%m-%d", time.localtime(h.mtime))
+            self.check("%s\n%s - %s - %s" % (os.path.basename(h.path), h.reason, when, os.path.dirname(h.path)), False, mk(h.path))
+        if len(hits) > 60:
+            self.label(trf("… e altri %s file (non mostrati).", len(hits) - 60), GREY, False, 10, 2)
+        upd()
+        by_path = {h.path: h for h in hits}
+
+        def sel():
+            return [by_path[p] for p in chosen if p in by_path]
+
+        def to_trash():
+            s = sel()
+            if not s:
+                messagebox.showinfo("GhostALO", tr("Nessun file selezionato."))
+                return
+            if messagebox.askyesno(tr("Eliminare questi file?"), trf("%s file vanno nel Cestino di GhostALO e puoi ripristinarli.", len(s))):
+                cat = cleaner.Category("sensitive", tr("File sensibili"), "", "recycle", False,
+                                       [cleaner.default_env()["USERPROFILE"]])
+                cat.items = [cleaner.Item(h.path, h.size, h.mtime) for h in s]
+                self.do_delete([cat])
+
+        def wipe_sel():
+            s = sel()
+            if not s:
+                messagebox.showinfo("GhostALO", tr("Nessun file selezionato."))
+                return
+            self.confirm_wipe([h.path for h in s])
+
+        self.button(tr("[>] Sposta nel Cestino di GhostALO"), to_trash)
+        self.button(tr("[>] Cancella in modo sicuro (non ripristinabile)"), wipe_sel)
+        self.button(tr("[>] Ripeti ricerca"), self.start_sensitive)
+        self.back()
+
+    # ---------- cancellazione sicura ----------
+
+    def show_wipe_home(self):
+        self.reset()
+        self.screen = "wipeHome"
+        self.title(tr("CANCELLAZIONE_SICURA"))
+        self.label(tr("Sovrascrive il contenuto del file con dati casuali e poi lo elimina: non finisce nel cestino e NON si può recuperare."), GREY, False, 11, 4)
+        self.label(tr("Limiti onesti: sui dischi SSD, con OneDrive o altre sincronizzazioni e con le copie di ripristino di Windows, delle vecchie copie dei dati possono restare altrove. La protezione vera è cifrare il disco (BitLocker). Non funziona su file di Windows e dei programmi."), ORANGE, False, 10, 4)
+        self.button(tr("[>] Scegli i file…"), self.pick_wipe)
+        self.back()
+
+    def pick_wipe(self):
+        paths = filedialog.askopenfilenames(title=tr("Scegli i file da cancellare in modo sicuro"))
+        if paths:
+            self.confirm_wipe(list(paths))
+
+    def confirm_wipe(self, paths):
+        names = "\n".join("• " + os.path.basename(p) for p in paths[:8])
+        if len(paths) > 8:
+            names += "\n" + trf("… e altri %s", len(paths) - 8)
+        msg = trf("Stai per cancellare in modo definitivo %s file:", len(paths)) + "\n\n" + names + "\n\n" + tr("Non sarà possibile recuperarli. Continuare?")
+        if not messagebox.askyesno(tr("Cancellazione definitiva"), msg, icon="warning", default="no"):
+            return
+        self.reset()
+        self.screen = "wipeRun"
+        self.title(tr("CANCELLAZIONE_SICURA"))
+        self.label(tr("Cancellazione in corso…"), GREEN, True, 14)
+
+        def work(cancel):
+            return [(p,) + wipe.wipe_file(p, 1, cancel) for p in paths]
+
+        self.run_bg(work, self.render_wiped)
+
+    WIPE_WHY = {
+        "link": "è un collegamento", "missing": "non esiste più", "notfile": "non è un file normale",
+        "cloud": "esiste solo online (cloud)", "hardlink": "ha altre copie collegate", "system": "è un file di Windows o di un programma",
+        "locked": "è in uso o protetto",
+    }
+
+    def render_wiped(self, res):
+        self.reset()
+        self.screen = "wipeDone"
+        self.title(tr("CANCELLAZIONE_SICURA"))
+        if isinstance(res, Exception):
+            self.label(tr("Si è verificato un errore."), RED)
+            self.back()
+            return
+        ok = [r for r in res if r[1]]
+        bad = [r for r in res if not r[1]]
+        if ok:
+            self.label(trf("Cancellati in modo sicuro: %s file.", len(ok)), GREEN, True, 14, 6)
+        for p, _o, why in bad:
+            self.label(os.path.basename(p) + " - " + tr(self.WIPE_WHY.get(why, "non è stato possibile")), ORANGE, False, 10, 2)
+        self.back()
+
+    # ---------- pulizia automatica ----------
+
+    def show_auto(self):
+        self.reset()
+        self.screen = "auto"
+        self.title(tr("PULIZIA_AUTOMATICA"))
+        self.label(tr("Ogni tot giorni GhostALO fa una pulizia silenziosa delle sole voci sicure: temporanei, cache di browser e programmi, cache grafica, miniature, rapporti di errore. Mai i tuoi file, cookie, cronologia o voci di sistema. Tutto va nel Cestino di GhostALO e lo puoi ripristinare. Salta i programmi che in quel momento sono aperti."), GREY, False, 11, 4)
+        self.label(tr("Parte solo se il PC è acceso e hai fatto l'accesso all'ora prevista (12:30). Si può togliere in qualsiasi momento."), GREY, False, 10, 2)
+        base = winutil.crash_dir()
+        last = settings.load(base).get("last_auto")
+        if last:
+            self.label(tr("Ultima pulizia automatica: ") + time.strftime("%Y-%m-%d %H:%M", time.localtime(last.get("ts", 0))) + ", " + fmt(last.get("bytes", 0)) + tr(" nel Cestino"), GREEN, False, 10, 4)
+        if schedule.command() is None:
+            self.label(tr("La pulizia automatica è disponibile solo nel programma installato (non quando si avvia dal codice sorgente)."), ORANGE, False, 10, 4)
+        elif schedule.is_enabled():
+            self.label(tr("[ok] La pulizia automatica è ATTIVA."), GREEN, True, 12, 6)
+            self.button(tr("[x] Disattiva"), self.auto_off)
+        else:
+            self.label(tr("La pulizia automatica è spenta."), GREY, False, 11, 6)
+            for d in schedule.CHOICES:
+                self.button(trf("[>] Attiva: ogni %s giorni", d), (lambda dd: lambda: self.auto_on(dd))(d))
+        self.button(tr("[>] Esegui una pulizia automatica adesso"), self.auto_now)
+        self.back()
+
+    def auto_on(self, days):
+        if schedule.enable(days):
+            messagebox.showinfo("GhostALO", trf("Fatto: pulizia automatica ogni %s giorni.", days))
+        else:
+            messagebox.showerror("GhostALO", tr("Non è stato possibile creare l'attività pianificata."))
+        self.show_auto()
+
+    def auto_off(self):
+        if schedule.disable():
+            messagebox.showinfo("GhostALO", tr("Pulizia automatica disattivata."))
+        else:
+            messagebox.showerror("GhostALO", tr("Non è stato possibile disattivarla. Puoi toglierla dall'Utilità di pianificazione di Windows."))
+        self.show_auto()
+
+    def auto_now(self):
+        self.reset()
+        self.screen = "autoRun"
+        self.title(tr("PULIZIA_AUTOMATICA"))
+        self.label(tr("Pulizia in corso…"), GREEN, True, 14)
+        self.run_bg(lambda cancel: auto.run(), self.render_deleted)
+
+    # ---------- strumenti privacy rapidi ----------
+
+    def show_privacy_tools(self):
+        self.reset()
+        self.screen = "privTools"
+        self.title(tr("STRUMENTI_PRIVACY"))
+        self.label(tr("Azioni rapide. Queste NON sono ripristinabili, ma non toccano i tuoi file."), GREY, False, 11, 4)
+
+        def dns():
+            messagebox.showinfo("GhostALO", tr("Cache DNS svuotata.") if tools.flush_dns() else tr("Non è stato possibile svuotare la cache DNS."))
+
+        def clip():
+            messagebox.showinfo("GhostALO", tr("Appunti svuotati.") if tools.clear_clipboard() else tr("Non è stato possibile svuotare gli appunti."))
+
+        def hist():
+            if messagebox.askyesno("GhostALO", tr("Cancello i percorsi digitati in Esplora file, i comandi di Esegui e le ricerche recenti? Non si può annullare.")):
+                messagebox.showinfo("GhostALO", trf("Voci cancellate: %s.", tools.clear_explorer_history()))
+
+        self.button(tr("[>] Svuota la cache DNS\n     dimentica i siti visitati di recente a livello di rete locale"), dns)
+        self.button(tr("[>] Svuota gli appunti\n     toglie ciò che hai copiato (anche password)"), clip)
+        self.button(tr("[>] Cancella la cronologia di Esplora file\n     percorsi digitati, comandi di Esegui, ricerche"), hist)
+        self.label(tr("I file recenti e le jump list si puliscono dalla Pulizia (voce 'Elenco dei file recenti')."), GREY, False, 10, 4)
+        self.back()
+
+    # ---------- cartelle vuote ----------
+
+    def show_empty_home(self):
+        self.reset()
+        self.screen = "emptyHome"
+        self.title(tr("CARTELLE_VUOTE"))
+        self.label(tr("Cerca cartelle senza alcun file in Download, Documenti, Desktop, Immagini, Video e Musica. Una cartella vuota non contiene niente da ripristinare: se le togli, non si perde nessun dato. I collegamenti rotti si trovano nella Pulizia."), GREY, False, 11, 4)
+        self.button(tr("[>] Avvia ricerca"), self.start_empty)
+        self.back()
+
+    def start_empty(self):
+        self.reset()
+        self.screen = "emptyScan"
+        self.title(tr("CARTELLE_VUOTE"))
+        self.label(tr("Ricerca in corso…"), GREY)
+        self.button(tr("[x] Annulla"), self.show_empty_home)
+        roots = self.dupe_roots()
+        self.run_bg(lambda cancel: clutter.find_empty_dirs(roots, cancel), self.render_empty)
+
+    def render_empty(self, dirs):
+        self.reset()
+        self.screen = "emptyReport"
+        self.title(tr("CARTELLE_VUOTE"))
+        if isinstance(dirs, Exception):
+            self.label(tr("Non sono riuscito a completare la ricerca."), RED)
+            self.back()
+            return
+        if not dirs:
+            self.label(tr("Non ho trovato cartelle vuote."), GREEN, True, 14)
+            self.back()
+            return
+        self.label(trf("Trovate %s cartelle vuote.", len(dirs)), ORANGE, True, 12, 4)
+        for d in dirs[:40]:
+            self.label(d, GREY, False, 9, 0)
+        if len(dirs) > 40:
+            self.label(trf("… e altre %s.", len(dirs) - 40), GREY, False, 10, 2)
+
+        def go():
+            if messagebox.askyesno(tr("Togliere le cartelle vuote?"), trf("%s cartelle vuote verranno eliminate.", len(dirs))):
+                n = clutter.remove_empty_dirs(dirs, self.dupe_roots())
+                messagebox.showinfo("GhostALO", trf("Cartelle tolte: %s.", n))
+                self.show_empty_home()
+
+        self.button(tr("[>] Togli le cartelle vuote"), go)
+        self.back()
+
     # ---------- cestino di GhostALO ----------
 
     def show_trash(self):
@@ -697,6 +1011,13 @@ class App:
 
 def main():
     from . import i18n
+    import sys
+    if "--auto-clean" in sys.argv[1:]:
+        try:
+            auto.run()  # pulizia silenziosa, senza finestre
+        except Exception:
+            pass
+        return
     i18n.init()
     root = tk.Tk()
     App(root)

@@ -29,7 +29,7 @@ class Item:
 
 
 class Category:
-    def __init__(self, key, title, hint, mode, checked, roots, processes=()):
+    def __init__(self, key, title, hint, mode, checked, roots, processes=(), admin=False):
         self.key = key
         self.title = title
         self.hint = hint
@@ -37,6 +37,7 @@ class Category:
         self.checked = checked
         self.roots = roots        # cartelle in cui sono ammessi i file (sicurezza)
         self.processes = processes  # programmi da chiudere prima (nomi .exe in minuscolo)
+        self.admin = admin          # richiede i permessi di amministratore
         self.items = []
 
     @property
@@ -111,6 +112,8 @@ def default_env():
         "LOCALAPPDATA": e.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"),
         "APPDATA": e.get("APPDATA") or os.path.join(home, "AppData", "Roaming"),
         "USERPROFILE": home,
+        "WINDIR": e.get("SystemRoot") or e.get("WINDIR") or r"C:\Windows",
+        "PROGRAMDATA": e.get("ProgramData") or r"C:\ProgramData",
     }
 
 
@@ -119,6 +122,7 @@ BROWSERS = {
     "Chrome": (r"Google\Chrome\User Data", "chrome.exe"),
     "Edge": (r"Microsoft\Edge\User Data", "msedge.exe"),
     "Brave": (r"BraveSoftware\Brave-Browser\User Data", "brave.exe"),
+    "Vivaldi": (r"Vivaldi\User Data", "vivaldi.exe"),
 }
 
 
@@ -135,9 +139,12 @@ def _firefox_profiles(root):
     return [p for p in glob.glob(os.path.join(root, "*")) if os.path.isdir(p)]
 
 
-def build_categories(env=None):
-    """Crea le categorie (vuote) con le cartelle in cui possono lavorare."""
+def build_categories(env=None, admin=None):
+    """Crea le categorie (vuote) con le cartelle in cui possono lavorare.
+    Le voci di sistema (admin=True) si aggiungono solo se il programma ha i permessi di amministratore."""
     env = env or default_env()
+    if admin is None:
+        admin = winutil.is_admin()
     local, roam, home, temp = env["LOCALAPPDATA"], env["APPDATA"], env["USERPROFILE"], env["TEMP"]
     # Sicurezza: se TEMP punta fuori dal profilo utente (es. una cartella radice), non lo si usa.
     if not _under(temp, [home, local]):
@@ -177,7 +184,56 @@ def build_categories(env=None):
     cats.append(Category("installers", tr("Installer vecchi in Download"),
                          tr("File .exe, .msi, .iso e archivi in Download non modificati da oltre 90 giorni. Vanno nel Cestino."),
                          "recycle", False, [os.path.join(home, "Downloads")]))
+    # --- pulizia approfondita: programmi ---
+    app_roots = []
+    app_procs = []
+    for rel_base, subs, proc in APP_CACHES:
+        is_roam = rel_base.startswith("R:")
+        base = winutil.pj(roam if is_roam else local, rel_base[2:] if is_roam else rel_base)
+        app_roots += [os.path.join(base, s) for s in subs]
+        app_procs.append(proc)
+    cats.append(Category("appcache", tr("Cache di altri programmi"),
+                         tr("Cache di Discord, Teams, Slack, Spotify e Opera (non messaggi, non account). Chiudi i programmi prima."),
+                         "delete", True, app_roots, tuple(app_procs)))
+    cats.append(Category("shader", tr("Cache grafica (giochi e schede video)"),
+                         tr("Cache dei shader di DirectX, NVIDIA e AMD: si ricrea al prossimo avvio dei giochi (possono essere un po' più lenti la prima volta)."),
+                         "delete", True,
+                         [os.path.join(local, "D3DSCache"), winutil.pj(local, r"NVIDIA\DXCache"), winutil.pj(local, r"NVIDIA\GLCache"),
+                          winutil.pj(local, r"NVIDIA Corporation\NV_Cache"), winutil.pj(local, r"AMD\DxCache"), winutil.pj(local, r"AMD\GLCache")]))
+    cats.append(Category("brokenlnk", tr("Collegamenti rotti"),
+                         tr("Collegamenti sul Desktop e nel menu Start che puntano a file che non esistono più."),
+                         "delete", False,
+                         [os.path.join(home, "Desktop"), winutil.pj(roam, r"Microsoft\Windows\Start Menu")]))
+    # --- pulizia approfondita: sistema (solo amministratore) ---
+    if admin:
+        win, pdata = env.get("WINDIR", r"C:\Windows"), env.get("PROGRAMDATA", r"C:\ProgramData")
+        cats.append(Category("wupdate", tr("Aggiornamenti di Windows già scaricati"),
+                             tr("Cache di Windows Update e Ottimizzazione recapito: Windows la riscarica se serve."),
+                             "delete", True,
+                             [winutil.pj(win, r"SoftwareDistribution\Download"),
+                              winutil.pj(win, r"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache")],
+                             admin=True))
+        cats.append(Category("syslogs", tr("Registri e rapporti di errore di sistema"),
+                             tr("Rapporti di errore di tutti gli utenti, dump di memoria, vecchi registri di Windows e temporanei di sistema."),
+                             "delete", True,
+                             [winutil.pj(pdata, r"Microsoft\Windows\WER"), os.path.join(win, "Minidump"),
+                              os.path.join(win, "LiveKernelReports"), winutil.pj(win, r"Logs\CBS"), os.path.join(win, "Temp")],
+                             admin=True))
+        cats.append(Category("memdump", tr("Dump di memoria completo"),
+                             tr("Il file MEMORY.DMP creato da Windows dopo una schermata blu."),
+                             "delete", True, [win], admin=True))
     return cats
+
+
+# (base, sottocartelle di cache, processo). 'R:' = in AppData\Roaming, altrimenti Local.
+APP_CACHES = [
+    ("R:discord", ("Cache", "Code Cache", "GPUCache"), "discord.exe"),
+    ("R:Microsoft\\Teams", ("Cache", "Code Cache", "GPUCache", "tmp", "blob_storage"), "teams.exe"),
+    ("Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache", ("Microsoft\\MSTeams\\EBWebView\\Default\\Cache",), "ms-teams.exe"),
+    ("R:Slack", ("Cache", "Code Cache", "GPUCache"), "slack.exe"),
+    ("Spotify", ("Data", "Storage"), "spotify.exe"),
+    ("R:Opera Software\\Opera Stable", ("Cache", "Code Cache", "GPUCache"), "opera.exe"),
+]
 
 
 COOKIE_NAMES = ("cookies", "cookies-journal", "cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm")
@@ -200,6 +256,16 @@ def _accept(cat, path, mtime, now):
         return name in COOKIE_NAMES
     if cat.key == "installers":
         return name.endswith(INSTALLER_EXT) and now - mtime > 90 * DAY
+    if cat.key in ("appcache", "shader"):
+        return True
+    if cat.key == "wupdate":
+        return True
+    if cat.key == "syslogs":
+        return now - mtime > DAY
+    if cat.key == "memdump":
+        return name == "memory.dmp"
+    if cat.key == "brokenlnk":
+        return False  # riempita da clutter.py
     return False
 
 
@@ -209,6 +275,21 @@ def scan(cats, cancel=None, now=None):
     for cat in cats:
         cat.items = []
         seen = set()
+        if cat.key == "memdump":
+            for root in cat.roots:
+                p = os.path.join(root, "MEMORY.DMP")
+                try:
+                    st = os.stat(p, follow_symlinks=False)
+                    if os.path.isfile(p):
+                        cat.items.append(Item(p, st.st_size, st.st_mtime))
+                except OSError:
+                    pass
+            continue
+        if cat.key == "brokenlnk":
+            from . import clutter
+            for path, size, mtime, _target in clutter.find_broken_shortcuts(cat.roots, cancel):
+                cat.items.append(Item(path, size, mtime))
+            continue
         for root in cat.roots:
             if not os.path.isdir(root):
                 continue
