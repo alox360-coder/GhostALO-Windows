@@ -54,6 +54,7 @@ class Result:
         self.failed = 0
         self.changed = 0
         self.recycled = 0
+        self.trashed = 0
 
 
 def _check(cancel):
@@ -242,9 +243,19 @@ def process_running(cat):
     return sorted(p for p in cat.processes if p in running)
 
 
-def delete(cats, cancel=None):
-    """Elimina gli elementi delle categorie. Ricontrolla ogni file prima di toccarlo."""
+def delete(cats, cancel=None, trash=None):
+    """Elimina gli elementi delle categorie. Ricontrolla ogni file prima di toccarlo.
+    Con 'trash' (il cestino di GhostALO) i file vengono spostati lì invece di essere eliminati."""
     res = Result()
+    try:
+        _delete(cats, cancel, trash, res)
+    finally:
+        if trash is not None:
+            trash.flush()
+    return res
+
+
+def _delete(cats, cancel, trash, res):
     for cat in cats:
         for it in cat.items:
             _check(cancel)
@@ -258,6 +269,16 @@ def delete(cats, cancel=None):
             if os.path.islink(it.path) or not _under(it.path, cat.roots):
                 res.failed += 1
                 continue
+            if trash is not None:
+                if trash.put(it.path, it.size, cat.key):
+                    res.trashed += it.size
+                    continue
+                # Non si è potuto spostare nel cestino di GhostALO: mai eliminare in modo definitivo.
+                if cat.mode == "recycle" and winutil.recycle(it.path):
+                    res.recycled += it.size
+                else:
+                    res.failed += 1
+                continue
             if cat.mode == "recycle":
                 if winutil.recycle(it.path):
                     res.recycled += it.size
@@ -269,4 +290,3 @@ def delete(cats, cancel=None):
                     res.freed += it.size
                 except OSError:
                     res.failed += 1
-    return res

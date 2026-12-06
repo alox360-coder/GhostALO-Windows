@@ -4,9 +4,9 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
-from . import VERSION, checks, cleaner, winutil
+from . import VERSION, checks, cleaner, dupes, history, report, trash, winutil
 from .i18n import tr, trf
 
 BG = "#000000"
@@ -26,6 +26,10 @@ def fmt(n):
         if n < 1024 or unit == "GB":
             return ("%d %s" % (n, unit)) if unit == "B" else ("%.1f %s" % (n, unit))
         n /= 1024.0
+
+
+def new_trash():
+    return trash.Trash(os.path.join(winutil.crash_dir(), "Trash"))
 
 
 def items(n):
@@ -152,11 +156,20 @@ class App:
         self.label(tr("Versione") + " " + VERSION + " (beta) - " + tr("per Windows"), GREY, False, 10, 1)
         self.label(tr("Tutto resta nel computer: nessun dato viene inviato."), GREY, False, 10, 1)
         self.label("=" * 60, GREY, False, 10, 0)
+        d = history.days_since(history.load_last(winutil.crash_dir()))
+        if d is None:
+            self.label(tr("[i] Non hai ancora fatto un controllo: premi CONTROLLO RAPIDO."), ORANGE, False, 10, 4)
+        elif d >= history.REMIND_AFTER_DAYS:
+            self.label(trf("[!] L'ultimo controllo è di %s giorni fa: conviene rifarlo.", d), ORANGE, True, 10, 4)
+        else:
+            self.label(tr("Ultimo controllo: oggi.") if d == 0 else trf("Ultimo controllo: %s giorni fa.", d), GREY, False, 10, 4)
         self.button(tr("[>] CONTROLLO RAPIDO\n     un clic: sicurezza e privacy del PC"), self.show_quick)
         self.button(tr("[S] Sicurezza del computer\n     antivirus, firewall, aggiornamenti, cifratura"), self.show_security)
         self.button(tr("[P] Controllo privacy\n     avvio automatico, accesso remoto, estensioni, proxy"), self.show_privacy)
         self.button(tr("[C] Pulizia\n     temporanei, cache, cookie, file recenti"), self.show_clean_home)
         self.button(tr("[G] File grandi e vecchi\n     trova i file che occupano più spazio"), self.show_big_home)
+        self.button(tr("[D] File duplicati\n     copie identiche: ne tieni una, le altre vanno nel cestino"), self.show_dupes_home)
+        self.button(tr("[T] Cestino di GhostALO\n     ripristina i file eliminati dalla pulizia"), self.show_trash)
         self.button(tr("[?] Informazioni e limiti"), self.show_about)
 
     # ---------- controllo rapido ----------
@@ -182,6 +195,12 @@ class App:
             self.back()
             return
         sec, priv = res
+        base = winutil.crash_dir()
+        prev = history.load_last(base)
+        snap = history.snapshot(sec, priv)
+        changes = history.diff(prev, snap)
+        history.save(base, snap)
+        self.last_quick = (sec, priv, changes, prev["ts"] if prev else None)
         rows = [c for c in sec if c.status in ("warn", "bad", "info")]
         rows += priv.findings()
         rows.sort(key=lambda c: -checks.RANK[c.status])
@@ -197,6 +216,18 @@ class App:
             self.label(tr("[??] CONTROLLO INCOMPLETO"), ORANGE, True, 18, 8)
         else:
             self.label(tr("[OK] NESSUN SEGNALE RILEVATO"), GREEN, True, 18, 8)
+        self.section(tr("CAMBIAMENTI DALL'ULTIMO CONTROLLO"))
+        if prev is None:
+            self.label(tr("Primo controllo: l'ho salvato (solo nel tuo computer) per confrontarlo la prossima volta."), GREY, False, 10, 2)
+        else:
+            self.label(tr("Controllo precedente: ") + time.strftime("%Y-%m-%d %H:%M", time.localtime(prev["ts"])), GREY, False, 10, 2)
+            if not changes:
+                self.label(tr("Nessun cambiamento."), GREEN, False, 11, 2)
+            for c in changes[:30]:
+                col = ORANGE if c.change in ("worse", "new", "changed") else (GREEN if c.change == "better" else GREY)
+                self.label(history.describe(c), col, False, 10, 3)
+            if len(changes) > 30:
+                self.label(trf("… e altri %s cambiamenti (nel rapporto salvato).", len(changes) - 30), GREY, False, 10, 2)
         self.section(tr("CONTROLLI ESEGUITI"))
         done = [c for c in sec if c.status != "na"]
         self.label("[v] " + trf("Sicurezza del computer: %s controlli completati", len(done)), GREY, False, 10, 1)
@@ -207,10 +238,29 @@ class App:
             col = RED if c.status == "bad" else (ORANGE if c.status == "warn" else DARK)
             self.label(("[XX] " if c.status == "bad" else "[!!] " if c.status == "warn" else "[i] ") + c.title + ("\n   " + c.detail if c.detail else ""), col, False, 11, 4)
         self.label(tr("Nessun segnale non significa nessun virus: questo programma non è un antivirus e non ha un database di malware."), GREY, False, 10, 8)
+        self.button(tr("[>] Salva il rapporto in un file"), self.save_report)
         self.button(tr("[>] Dettagli sicurezza"), self.show_security)
         self.button(tr("[>] Dettagli privacy"), self.show_privacy)
         self.button(tr("[>] Ripeti controllo"), self.show_quick)
         self.back()
+
+    def save_report(self):
+        last = getattr(self, "last_quick", None)
+        if not last:
+            return
+        sec, priv, changes, pts = last
+        text = report.build(sec, priv, changes, VERSION, previous_ts=pts)
+        path = filedialog.asksaveasfilename(title=tr("Salva il rapporto"), defaultextension=".txt",
+                                            initialfile="GhostALO-rapporto-%s.txt" % time.strftime("%Y-%m-%d"),
+                                            filetypes=[(tr("File di testo"), "*.txt")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            messagebox.showinfo("GhostALO", tr("Rapporto salvato qui (non è stato inviato da nessuna parte):") + "\n" + path)
+        except OSError:
+            messagebox.showerror("GhostALO", tr("Non sono riuscito a salvare il file."))
 
     # ---------- sicurezza ----------
 
@@ -287,7 +337,7 @@ class App:
         self.reset()
         self.screen = "cleanHome"
         self.title(tr("PULIZIA"))
-        self.label(tr("Cerca file inutili e mostra cosa occupano. Prima di eliminare vedi l'elenco e ti viene chiesta conferma. Cache e temporanei si eliminano subito (i programmi li ricreano); i file tuoi vanno nel Cestino di Windows."), GREY, False, 11, 4)
+        self.label(tr("Cerca file inutili e mostra cosa occupano. Prima di eliminare vedi l'elenco e ti viene chiesta conferma. Quello che elimini non sparisce subito: va nel Cestino di GhostALO, dove resta per qualche giorno e puoi ripristinarlo."), GREY, False, 11, 4)
         self.button(tr("[>] Avvia scansione"), self.start_clean_scan)
         self.back()
 
@@ -347,7 +397,7 @@ class App:
                 return
             n = sum(c.count for c in sel)
             b = sum(c.bytes for c in sel)
-            msg = trf("Verranno eliminati %s (", items(n)) + fmt(b) + tr("). Le voci dei file tuoi vanno nel Cestino di Windows, le altre vengono eliminate subito. Continuare?")
+            msg = trf("Verranno spostati nel Cestino di GhostALO %s (", items(n)) + fmt(b) + trf("). Potrai ripristinarli; si svuota da solo dopo %s giorni. Continuare?", new_trash().days())
             if messagebox.askyesno(tr("Conferma eliminazione"), msg):
                 self.do_delete(sel)
 
@@ -360,7 +410,7 @@ class App:
         self.screen = "cleanDelete"
         self.title(tr("ELIMINAZIONE"))
         self.label(tr("Eliminazione in corso…"), GREEN, True, 14)
-        self.run_bg(lambda cancel: cleaner.delete(sel), self.render_deleted)
+        self.run_bg(lambda cancel: cleaner.delete(sel, trash=new_trash()), self.render_deleted)
 
     def render_deleted(self, res):
         self.reset()
@@ -370,6 +420,10 @@ class App:
         else:
             if res.freed:
                 self.label(tr("Spazio liberato: ") + fmt(res.freed), GREEN, True, 16, 6)
+            if res.trashed:
+                self.label(tr("Spostati nel Cestino di GhostALO: ") + fmt(res.trashed), GREEN, True, 16, 6)
+                self.label(trf("Li puoi ripristinare dal menu Cestino. Lo spazio si libera quando il cestino si svuota (da solo dopo %s giorni, o quando lo svuoti tu).", new_trash().days()), GREY, False, 10, 0)
+                self.button(tr("[T] Apri il Cestino di GhostALO"), self.show_trash)
             if res.recycled:
                 self.label(tr("Spostati nel Cestino: ") + fmt(res.recycled), GREEN, True, 14, 4)
                 self.label(tr("Lo spazio si libera quando svuoti il Cestino di Windows."), GREY, False, 10, 0)
@@ -389,7 +443,7 @@ class App:
         self.reset()
         self.screen = "bigHome"
         self.title(tr("FILE_GRANDI_E_VECCHI"))
-        self.label(tr("Cerca nella tua cartella utente (esclusa AppData) i file pesanti non modificati da tempo. Vedi l'elenco e confermi tu; i file vanno nel Cestino."), GREY, False, 11, 4)
+        self.label(tr("Cerca nella tua cartella utente (esclusa AppData) i file pesanti non modificati da tempo. Vedi l'elenco e confermi tu; i file vanno nel Cestino di GhostALO."), GREY, False, 11, 4)
         self.section(tr("DIMENSIONE MINIMA"))
         for m in (100, 500, 1000):
             self.button(("[x] " if m == self.big_mb else "[ ] ") + "%d MB" % m, lambda m=m: self.set_big(m, None))
@@ -451,7 +505,7 @@ class App:
             if not sel:
                 messagebox.showinfo("GhostALO", tr("Nessun file selezionato."))
                 return
-            if messagebox.askyesno(tr("Eliminare questi file?"), trf("%s file, %s. Vanno nel Cestino di Windows e puoi ripristinarli.", len(sel), fmt(sum(i.size for i in sel)))):
+            if messagebox.askyesno(tr("Eliminare questi file?"), trf("%s file, %s. Vanno nel Cestino di GhostALO e puoi ripristinarli.", len(sel), fmt(sum(i.size for i in sel)))):
                 c2 = cleaner.Category("big", cat.title, cat.hint, "recycle", False, cat.roots)
                 c2.items = sel
                 self.do_delete([c2])
@@ -459,6 +513,175 @@ class App:
         self.button(tr("[>] Elimina i selezionati"), go)
         self.button(tr("[<] Cambia criteri"), self.show_big_home)
         self.back()
+
+    # ---------- file duplicati ----------
+
+    def dupe_roots(self):
+        home = cleaner.default_env()["USERPROFILE"]
+        return [os.path.join(home, n) for n in ("Downloads", "Documents", "Desktop", "Pictures", "Videos", "Music")]
+
+    def show_dupes_home(self):
+        self.reset()
+        self.screen = "dupesHome"
+        self.title(tr("FILE_DUPLICATI"))
+        self.label(tr("Cerca copie identiche (stesso contenuto, anche con nomi diversi) in Download, Documenti, Desktop, Immagini, Video e Musica. Ne tieni almeno una per gruppo; le altre vanno nel Cestino di GhostALO e le puoi ripristinare. Si guardano solo file da 256 KB in su, e quelli che esistono solo online (OneDrive) vengono saltati."), GREY, False, 11, 4)
+        self.label(tr("Con molti file può richiedere qualche minuto: puoi annullare."), GREY, False, 10, 2)
+        self.button(tr("[>] Avvia scansione"), self.start_dupes_scan)
+        self.back()
+
+    def start_dupes_scan(self):
+        self.reset()
+        self.screen = "dupesScan"
+        self.title(tr("FILE_DUPLICATI"))
+        self.label(tr("Scansione in corso…"), GREY)
+        self.button(tr("[x] Annulla"), self.show_dupes_home)
+        roots = self.dupe_roots()
+        self.run_bg(lambda cancel: dupes.find(roots, cancel), self.render_dupes)
+
+    def render_dupes(self, groups, preselect=False):
+        self.reset()
+        self.screen = "dupesReport"
+        self.title(tr("FILE_DUPLICATI"))
+        if isinstance(groups, Exception):
+            self.label(tr("Non sono riuscito a completare la scansione."), RED)
+            self.button(tr("[>] Riprova"), self.start_dupes_scan)
+            self.back()
+            return
+        if not groups:
+            self.label(tr("Non ho trovato file duplicati."), GREEN, True, 14)
+            self.back()
+            return
+        self.groups = groups
+        chosen = set()
+        if preselect:
+            for g in groups:
+                chosen.update(p for p, _m in g.files[1:])
+        waste = sum(g.wasted for g in groups)
+        self.label(trf("Trovati %s gruppi di copie: si sprecano ", len(groups)) + fmt(waste) + ".", ORANGE, True, 12, 4)
+        self.label(tr("Spunta le copie da eliminare. In ogni gruppo ne devi lasciare almeno una."), GREY, False, 10, 2)
+        total = self.label("", ORANGE, True, 11, 6)
+        sizes = {p: g.size for g in groups for p, _m in g.files}
+
+        def upd():
+            total.config(text=trf("Selezionati: %s file, ", len(chosen)) + fmt(sum(sizes[p] for p in chosen)))
+
+        def auto():
+            self.render_dupes(groups, True)
+
+        self.button(tr("[>] Seleziona tutte le copie tranne la più vecchia di ogni gruppo"), auto)
+        for g in groups[:40]:
+            self.label(trf("%s copie da ", len(g.files)) + fmt(g.size) + " (" + fmt(g.wasted) + tr(" sprecati") + ")", GREEN, True, 11, 6)
+            for i, (path, mtime) in enumerate(g.files):
+                def mk(pp):
+                    def ch(v):
+                        (chosen.add if v else chosen.discard)(pp)
+                        upd()
+                    return ch
+                when = time.strftime("%Y-%m-%d", time.localtime(mtime))
+                old = tr(" - la più vecchia") if i == 0 else ""
+                self.check("%s\n%s - %s%s" % (os.path.basename(path), when, os.path.dirname(path), old), path in chosen, mk(path))
+        if len(groups) > 40:
+            self.label(trf("… e altri %s gruppi (non mostrati).", len(groups) - 40), GREY, False, 10, 2)
+        upd()
+
+        def go():
+            if not chosen:
+                messagebox.showinfo("GhostALO", tr("Nessun file selezionato."))
+                return
+            items_sel = []
+            for g in groups:
+                sel = [(p, m) for p, m in g.files if p in chosen]
+                if not sel:
+                    continue
+                keep = [p for p, _m in g.files if p not in chosen and os.path.isfile(p)]
+                if not keep:
+                    messagebox.showwarning("GhostALO", tr("In un gruppo hai selezionato tutte le copie (o quelle da tenere non esistono più). Lasciane almeno una."))
+                    return
+                items_sel += [cleaner.Item(p, g.size, m) for p, m in sel]
+            if messagebox.askyesno(tr("Eliminare questi file?"), trf("%s file, %s. Vanno nel Cestino di GhostALO e puoi ripristinarli.", len(items_sel), fmt(sum(i.size for i in items_sel)))):
+                cat = cleaner.Category("dupes", tr("File duplicati"), "", "recycle", False, self.dupe_roots())
+                cat.items = items_sel
+                self.do_delete([cat])
+
+        self.button(tr("[>] Elimina i selezionati"), go)
+        self.button(tr("[>] Ripeti scansione"), self.start_dupes_scan)
+        self.back()
+
+    # ---------- cestino di GhostALO ----------
+
+    def show_trash(self):
+        self.reset()
+        self.screen = "trash"
+        self.title(tr("CESTINO"))
+        t = new_trash()
+        entries = t.entries()
+        n, b = len(entries), sum(int(e["size"]) for e in entries)
+        self.label(trf("Dentro: %s, ", items(n)) + fmt(b) + ".", GREEN, True, 13, 4)
+        self.label(trf("Il cestino si svuota da solo: i file restano %s giorni, poi vengono eliminati per sempre.", t.days()), GREY, False, 10, 2)
+        if entries:
+            self.label(tr("Spazio recuperabile: ") + trf("svuotando adesso %s; da solo entro 7 giorni %s, entro 30 giorni %s.", fmt(b), fmt(t.freed_by(7)), fmt(t.freed_by(30))), ORANGE, False, 10, 2)
+        self.section(tr("GIORNI DI CONSERVAZIONE"))
+        for d in trash.ALLOWED_DAYS:
+            self.button(("[x] " if d == t.days() else "[ ] ") + trf("%s giorni", d), lambda d=d: self.set_trash_days(d))
+        if not entries:
+            self.label(tr("Il cestino è vuoto."), GREY, False, 11, 6)
+            self.back()
+            return
+        self.section(tr("FILE NEL CESTINO"))
+        chosen = set()
+        total = self.label("", ORANGE, True, 11, 6)
+
+        def upd():
+            total.config(text=trf("Selezionati: %s file, ", len(chosen)) + fmt(sum(int(e["size"]) for e in entries if e["id"] in chosen)))
+
+        shown = entries[:150]
+        for e in shown:
+            def mk(eid):
+                def ch(v):
+                    (chosen.add if v else chosen.discard)(eid)
+                    upd()
+                return ch
+            left = max(0, int(t.days() - (time.time() - e["ts"]) / 86400))
+            self.check("%s\n%s - %s\n%s" % (e["name"], fmt(e["size"]), trf("sparisce tra %s giorni", left), os.path.dirname(e["orig"])), False, mk(e["id"]))
+        if len(entries) > len(shown):
+            self.label(trf("… e altri %s file (non mostrati).", len(entries) - len(shown)), GREY, False, 10, 2)
+        upd()
+
+        def restore():
+            if not chosen:
+                messagebox.showinfo("GhostALO", tr("Nessun file selezionato."))
+                return
+            ok = 0
+            tt = new_trash()
+            for eid in list(chosen):
+                good, _dest = tt.restore(eid)
+                ok += 1 if good else 0
+            messagebox.showinfo("GhostALO", trf("Ripristinati %s file.", ok) + ("" if ok == len(chosen) else "\n" + trf("%s non è stato possibile ripristinarli.", len(chosen) - ok)))
+            self.show_trash()
+
+        def delete_sel():
+            if not chosen:
+                messagebox.showinfo("GhostALO", tr("Nessun file selezionato."))
+                return
+            if messagebox.askyesno(tr("Eliminare per sempre?"), trf("%s file verranno eliminati definitivamente e non si potranno più ripristinare. Continuare?", len(chosen))):
+                tt = new_trash()
+                for eid in list(chosen):
+                    tt.remove(eid)
+                self.show_trash()
+
+        def empty_all():
+            if messagebox.askyesno(tr("Svuotare il cestino?"), trf("Tutti i %s file verranno eliminati definitivamente e non si potranno più ripristinare. Continuare?", n)):
+                new_trash().empty()
+                self.show_trash()
+
+        self.button(tr("[>] Ripristina i selezionati"), restore)
+        self.button(tr("[x] Elimina per sempre i selezionati"), delete_sel)
+        self.button(tr("[x] Svuota tutto il cestino"), empty_all)
+        self.back()
+
+    def set_trash_days(self, d):
+        new_trash().set_days(d)
+        self.show_trash()
 
     # ---------- info ----------
 
@@ -468,7 +691,7 @@ class App:
         self.title("INFO")
         self.label(tr("GhostALO per Windows usa solo funzioni ufficiali di Windows. Non invia nulla, non ha un database di malware e non elimina niente senza la tua conferma."), DARK)
         self.section(tr("Limiti"))
-        self.label(tr("• Non è un antivirus: cerca indizi, non virus.\n• Alcuni controlli richiedono i permessi di amministratore.\n• I risultati sono indizi, non prove.\n• Cache e temporanei si eliminano subito; i file tuoi vanno nel Cestino.\n• Se sospetti un controllo nascosto del PC, il ripristino di Windows è la soluzione più sicura (salva prima i dati e cambia le password da un altro dispositivo)."), GREY, False, 11, 4)
+        self.label(tr("• Non è un antivirus: cerca indizi, non virus.\n• Alcuni controlli richiedono i permessi di amministratore.\n• I risultati sono indizi, non prove.\n• Quello che elimini va nel Cestino di GhostALO e si svuota da solo dopo alcuni giorni: fino ad allora lo spazio non si libera.\n• Se sospetti un controllo nascosto del PC, il ripristino di Windows è la soluzione più sicura (salva prima i dati e cambia le password da un altro dispositivo)."), GREY, False, 11, 4)
         self.back()
 
 
@@ -477,4 +700,5 @@ def main():
     i18n.init()
     root = tk.Tk()
     App(root)
+    threading.Thread(target=lambda: new_trash().purge(), daemon=True).start()
     root.mainloop()

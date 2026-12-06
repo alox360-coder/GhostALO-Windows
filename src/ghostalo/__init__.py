@@ -1,1 +1,1 @@
-# test di GhostALO per Windows
+VERSION = "0.4.0"
