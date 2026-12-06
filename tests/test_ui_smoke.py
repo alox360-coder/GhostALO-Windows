@@ -53,7 +53,8 @@ class UiSmokeTest(unittest.TestCase):
     def test_all_screens_render(self):
         a = self.app
         for fn in (a.show_menu, a.show_quick, a.show_security, a.show_privacy, a.show_clean_home,
-                   a.show_big_home, a.show_trash, a.show_dupes_home, a.show_about):
+                   a.show_big_home, a.show_trash, a.show_dupes_home, a.show_tools, a.show_sensitive_home, a.show_wipe_home,
+                   a.show_auto, a.show_privacy_tools, a.show_empty_home, a.show_about):
             self.tk.reset_mock()
             fn()
             self.assertTrue(self.tk.Label.called or self.tk.Button.called)
@@ -61,7 +62,7 @@ class UiSmokeTest(unittest.TestCase):
     def test_error_results_render(self):
         a = self.app
         err = RuntimeError("boom")
-        for fn in (a.render_quick, a.render_security, a.render_privacy, a.render_clean, a.render_big, a.render_deleted, a.render_dupes):
+        for fn in (a.render_quick, a.render_security, a.render_privacy, a.render_clean, a.render_big, a.render_deleted, a.render_dupes, a.render_apps, a.render_sensitive, a.render_wiped, a.render_empty):
             fn(err)
 
     def test_clean_flow_deletes_after_confirm(self):
@@ -168,6 +169,88 @@ class UiSmokeTest(unittest.TestCase):
         for p in paths:
             self.assertTrue(os.path.exists(p))
         self.assertTrue(self.tk.messagebox.showwarning.called)
+
+    def test_apps_screen(self):
+        from ghostalo import apps
+        a = self.app
+        with mock.patch.object(apps, "installed", lambda: [apps.App("Programma Uno", "Ditta", "1.0", 2048 * 1024, "2024-05-01")]):
+            a.show_apps()
+        self.assertIn("Programma Uno", self.texts())
+        self.assertIn("2.0 MB", self.texts())
+
+    def test_sensitive_to_trash_and_secure_wipe(self):
+        home = os.path.join(self.d, "USERPROFILE")
+        f1 = os.path.join(home, "Downloads", "password banca.txt")
+        f2 = os.path.join(home, "Desktop", "id_rsa")
+        for p in (f1, f2):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(b"segreto")
+        a = self.app
+        a.start_sensitive()
+        self.assertIn("Trovati 2 file", self.texts())
+        # spunta solo il primo file
+        self.tk.BooleanVar.return_value.get.return_value = True
+        self.tk.Checkbutton.call_args_list[0].kwargs["command"]()
+        self.tk.messagebox.askyesno.return_value = True
+        btn = lambda t: [c for c in self.tk.Button.call_args_list if t in c.kwargs.get("text", "")][-1].kwargs["command"]
+        btn("Cancella in modo sicuro")()
+        self.assertEqual(sum(os.path.exists(p) for p in (f1, f2)), 1)
+        self.assertIn("Cancellati in modo sicuro: 1", self.texts())
+
+    def test_wipe_declined_keeps_file(self):
+        p = os.path.join(self.d, "x.txt")
+        with open(p, "wb") as f:
+            f.write(b"x")
+        self.tk.messagebox.askyesno.return_value = False
+        self.app.confirm_wipe([p])
+        self.assertTrue(os.path.exists(p))
+
+    def test_wipe_pick_dialog_flow(self):
+        p = os.path.join(self.d, "y.txt")
+        with open(p, "wb") as f:
+            f.write(b"y")
+        self.tk.filedialog.askopenfilenames.return_value = (p,)
+        self.tk.messagebox.askyesno.return_value = True
+        self.app.pick_wipe()
+        self.assertFalse(os.path.exists(p))
+
+    def test_auto_screen_not_frozen_and_run_now(self):
+        a = self.app
+        a.show_auto()
+        self.assertIn("solo nel programma installato", self.texts())
+        a.auto_now()
+        self.assertIn("Spostati nel Cestino di GhostALO", self.texts())  # old.tmp della prova
+        self.assertFalse(os.path.exists(self.p))
+
+    def test_empty_folders_flow(self):
+        home = os.path.join(self.d, "USERPROFILE")
+        os.makedirs(os.path.join(home, "Documents", "vuota"))
+        keep = os.path.join(home, "Documents", "piena", "f.txt")
+        os.makedirs(os.path.dirname(keep))
+        with open(keep, "w") as f:
+            f.write("x")
+        self.tk.messagebox.askyesno.return_value = True
+        a = self.app
+        a.start_empty()
+        self.assertIn("Trovate 1 cartelle vuote", self.texts())
+        [c for c in self.tk.Button.call_args_list if "Togli le cartelle vuote" in c.kwargs.get("text", "")][-1].kwargs["command"]()
+        self.assertFalse(os.path.exists(os.path.join(home, "Documents", "vuota")))
+        self.assertTrue(os.path.exists(keep))
+
+    def test_clean_offers_admin_when_not_admin(self):
+        from ghostalo import winutil
+        with mock.patch.object(winutil, "is_admin", lambda: False):
+            self.app.show_clean_home()
+        self.assertIn("richiede i permessi di amministratore", self.texts())
+        self.assertTrue([c for c in self.tk.Button.call_args_list if "Riapri come amministratore" in c.kwargs.get("text", "")])
+
+    def test_auto_clean_argument_runs_without_window(self):
+        from ghostalo import auto
+        with mock.patch.object(sys, "argv", ["GhostALO.exe", "--auto-clean"]), mock.patch.object(auto, "run") as r:
+            self.ui.main()
+        r.assert_called_once()
+        self.tk.Tk.assert_not_called()
 
     def test_english(self):
         from ghostalo.i18n import set_italian
