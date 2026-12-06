@@ -39,7 +39,7 @@ jobs:
           python -m PyInstaller --version
 
       - name: Compila il programma
-        run: python -m PyInstaller --onedir --windowed --noupx --clean --name GhostALO --version-file packaging/version_info.txt --paths src main.py
+        run: python -m PyInstaller --onedir --windowed --noupx --clean --name GhostALO --icon packaging/ghostalo.ico --add-data "packaging/ghostalo.ico;." --version-file packaging/version_info.txt --paths src main.py
 
       - name: Crea l'archivio e il checksum
         shell: pwsh
@@ -52,6 +52,22 @@ jobs:
           "GhostALO.exe SHA-256: $e" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           "Archivio SHA-256: $h" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
+      - name: Crea l'installer (Inno Setup)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc).Source }
+          & $iscc "/DAppVersion=0.3.0" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup non riuscito" }
+          Copy-Item installer\GhostALO-Setup.exe GhostALO-Setup.exe
+          $s = (Get-FileHash GhostALO-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$s  GhostALO-Setup.exe" | Out-File -Encoding ascii GhostALO-Setup.exe.sha256
+          "Installer SHA-256: $s" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
       - name: Pubblica la release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -59,8 +75,11 @@ jobs:
           name: GhostALO per Windows (build ${{ github.run_number }})
           prerelease: true
           body: |
-            Scompatta lo ZIP in una cartella e avvia GhostALO.exe.
+            Installer: scarica GhostALO-Setup.exe, avvialo e segui la procedura (crea icona sul desktop e voce in Start).
+            Versione portatile: scompatta GhostALO-Windows.zip in una cartella e avvia GhostALO.exe.
             Programma non firmato: Windows può mostrare un avviso (SmartScreen). Controlla l'impronta SHA-256 nel file .sha256.
           files: |
             GhostALO-Windows.zip
             GhostALO-Windows.zip.sha256
+            GhostALO-Setup.exe
+            GhostALO-Setup.exe.sha256
